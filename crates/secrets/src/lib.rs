@@ -572,20 +572,6 @@ impl SystemKeyringBackend {
 }
 
 #[cfg(all(unix, not(any(target_os = "android", target_vendor = "apple"))))]
-async fn load_item_secret(
-    keyring: &oo7::Keyring,
-    attributes: &Vec<(String, String)>,
-) -> oo7::Result<Option<oo7::Secret>> {
-    let Some(item) = keyring.search_items(attributes).await?.into_iter().next() else {
-        return Ok(None);
-    };
-    if item.is_locked().await? {
-        item.unlock().await?;
-    }
-    Ok(Some(item.secret().await?))
-}
-
-#[cfg(all(unix, not(any(target_os = "android", target_vendor = "apple"))))]
 impl SecretStore for SystemKeyringBackend {
     fn save_secret(&self, key: &SecretKey, secret: &str) -> SecretResult<()> {
         let attributes = self.secret_attributes(key);
@@ -603,13 +589,17 @@ impl SecretStore for SystemKeyringBackend {
         let attributes = self.secret_attributes(key);
         let legacy_attributes = self.legacy_secret_attributes(key);
         let secret = self.run_with_keyring(move |keyring| async move {
-            if let Some(secret) = load_item_secret(&keyring, &attributes).await? {
-                return Ok(Some(secret));
+            for attributes in std::iter::once(attributes).chain(legacy_attributes) {
+                let items = keyring.search_items(&attributes).await?;
+                let Some(item) = items.into_iter().next() else {
+                    continue;
+                };
+                if item.is_locked().await? {
+                    item.unlock().await?;
+                }
+                return Ok(Some(item.secret().await?));
             }
-            let Some(legacy_attributes) = legacy_attributes else {
-                return Ok(None);
-            };
-            load_item_secret(&keyring, &legacy_attributes).await
+            Ok(None)
         })?;
 
         secret
