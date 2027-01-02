@@ -146,7 +146,6 @@ pub(crate) async fn import_paths(
             paths: &paths,
             renames: &[],
         },
-        &local.artwork,
         progress,
         cancelled,
     )

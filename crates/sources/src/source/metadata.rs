@@ -477,7 +477,7 @@ impl PreparedFile {
         observation: &mut library::Observation<'_>,
     ) -> Result<(), Error> {
         let saved = self.read_catalog(source, observation).await?;
-        publish_saved_files(source, observation, &mut vec![saved]).await
+        publish_saved_files(observation, &mut vec![saved]).await
     }
 }
 
@@ -488,7 +488,6 @@ struct SavedFile {
 
 /// Publishes saved files; their folders' artwork is read by the source's next artwork pass.
 async fn publish_saved_files(
-    source: &Source,
     observation: &mut library::Observation<'_>,
     pending: &mut Vec<SavedFile>,
 ) -> Result<(), Error> {
@@ -500,7 +499,7 @@ async fn publish_saved_files(
         batch.files.extend(saved.observation);
         batch.tracks.push(saved.facts);
     }
-    let directories = batch
+    batch.directories = batch
         .files
         .iter()
         .filter_map(|file| crate::file::walk::parent_directory(&file.path))
@@ -509,11 +508,6 @@ async fn publish_saved_files(
         .write_files(batch)
         .await
         .map_err(|error| Error::SavedRefreshFailed(error.to_string()))?;
-    match &source.implementation {
-        Implementation::Local(local) => local.artwork.defer(directories),
-        Implementation::Files(files) => files.artwork.defer(directories),
-        _ => {}
-    }
     Ok(())
 }
 
@@ -952,7 +946,7 @@ impl FileEditSession {
                             if !mapped && let Some((source, observation)) = store.as_mut() {
                                 pending.push(committed.read_catalog(source, observation).await?);
                                 if pending.len() == 128 {
-                                    publish_saved_files(source, observation, &mut pending).await?;
+                                    publish_saved_files(observation, &mut pending).await?;
                                 }
                             } else if self.source.is_none() {
                                 file.publish_direct(catalog).await.map_err(|error| {
@@ -1058,9 +1052,7 @@ impl FileEditSession {
         }
         .await;
         let publication = match store.as_mut() {
-            Some((source, observation)) => {
-                publish_saved_files(source, observation, &mut pending).await
-            }
+            Some((_, observation)) => publish_saved_files(observation, &mut pending).await,
             None => Ok(()),
         };
         // The files hold these ratings now, and the publication above shows them.

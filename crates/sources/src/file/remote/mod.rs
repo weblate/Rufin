@@ -278,7 +278,6 @@ pub struct FileSource {
     input: Mutex<Option<Arc<FileInputServer>>>,
     /// The address of the server that answered last.
     reached: parking_lot::Mutex<Option<String>>,
-    pub(crate) artwork: crate::file::walk::ArtworkState,
     pub(crate) walked: crate::file::walk::Walked,
     /// The plugin-made sources, whose drive a source of kind `plugin` reads.
     drives: Option<Arc<dyn crate::PluginSources>>,
@@ -402,7 +401,6 @@ impl FileSource {
             directory_version: DIRECTORY_VERSION,
             input: Mutex::new(None),
             reached: parking_lot::Mutex::new(None),
-            artwork: Default::default(),
             walked: Default::default(),
             drives: None,
         }
@@ -504,7 +502,6 @@ impl FileSource {
             directory_version,
             input: Mutex::new(None),
             reached: parking_lot::Mutex::new(None),
-            artwork: Default::default(),
             walked: Default::default(),
             drives: None,
         })

@@ -84,6 +84,9 @@ pub(crate) async fn upgrade(path: &Path) -> LibraryResult<Option<bool>> {
         if version < 79 {
             to_79(&mut *transaction).await?;
         }
+        if version < 80 {
+            to_80(&mut *transaction).await?;
+        }
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "PRAGMA user_version={STORE_VERSION}"
         )))
@@ -594,6 +597,21 @@ async fn to_79(connection: &mut SqliteConnection) -> LibraryResult<()> {
     sqlx::query("ALTER TABLE sources ADD COLUMN changes_cursor TEXT")
         .execute(&mut *connection)
         .await?;
+    Ok(())
+}
+
+/// The directories that owe their folder artwork are kept, where a scan that stopped forgot them.
+async fn to_80(connection: &mut SqliteConnection) -> LibraryResult<()> {
+    sqlx::query(
+        "CREATE TABLE artwork_directories (
+            directory_key INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_key INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+            path TEXT NOT NULL CHECK (path <> ''),
+            UNIQUE (source_key, path)
+        ) STRICT",
+    )
+    .execute(&mut *connection)
+    .await?;
     Ok(())
 }
 

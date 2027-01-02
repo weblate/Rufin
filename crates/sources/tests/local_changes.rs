@@ -2579,6 +2579,79 @@ async fn apply_paths(
         .await
 }
 
+/// A first scan that stops before its folder artwork leaves it to the next one, also when the
+/// app was closed or the source was set up again in between.
+#[tokio::test]
+async fn a_stopped_scan_leaves_its_folder_artwork_to_the_next_source() {
+    let root = tempfile::tempdir().expect("music root");
+    write_tagged_wav(&root.path().join("track.wav"), "Track", "Artist", "Album", "Rock").unwrap();
+    fs::write(root.path().join("cover.jpg"), b"cover").unwrap();
+    let store = tempfile::tempdir().expect("Store");
+    let catalog = Catalog::open(store.path().join("library.sqlite"))
+        .await
+        .expect("Catalog");
+    let connect = || async {
+        Source::connect(
+            SourceId::new("test-source"),
+            SourceSetup::Local {
+                roots: vec![root.path().to_path_buf()],
+            },
+            "",
+            None,
+        )
+        .await
+        .unwrap()
+        .into_parts()
+    };
+    let (configuration, source, _) = connect().await;
+    catalog
+        .reconcile_source(
+            &configuration.source_id,
+            &configuration.kind,
+            &configuration.name,
+        )
+        .await
+        .unwrap();
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = Arc::clone(&cancelled);
+    assert!(matches!(
+        source
+            .acquire_catalog(
+                &catalog,
+                &move |progress| {
+                    if progress.completed > 0 {
+                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                },
+                cancelled,
+                sources::Refresh::Changed,
+            )
+            .await,
+        Err(sources::SourceError::Cancelled)
+    ));
+    drop(source);
+    let (_, source, _) = connect().await;
+    source
+        .acquire_catalog(
+            &catalog,
+            &|_| {},
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            sources::Refresh::Changed,
+        )
+        .await
+        .unwrap();
+    let track = url::Url::from_file_path(root.path().canonicalize().unwrap().join("track.wav"))
+        .unwrap()
+        .to_string();
+    let album = album_of(&catalog, &track).await;
+    let cover = album_view(&catalog, album, "Album cover")
+        .await
+        .row
+        .artwork_binding
+        .unwrap();
+    assert!(String::from_utf8(cover).unwrap().contains("cover.jpg"));
+}
+
 #[tokio::test]
 async fn cue_folder_rename_keeps_favorites() {
     let root = tempfile::tempdir().expect("music root");

@@ -125,7 +125,6 @@ impl FileSource {
             observation,
             &[self.location("")?],
             scope,
-            &self.artwork,
             progress,
             cancelled,
         )

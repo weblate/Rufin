@@ -51,6 +51,8 @@ pub struct Observation<'a> {
     /// The walk `start_observation` opened: a listing whose completion hides what it did not
     /// see. Without one, every Write of this observation is a live change.
     pub(crate) walk: Option<u64>,
+    /// The last Write before the artwork pass read the rows it binds pictures to.
+    pub(crate) artwork_read: u64,
     /// Some committed Write of this observation changed what the catalog lists show.
     pub(crate) changed: bool,
     /// Folder members this walk listed, by folder.
@@ -144,6 +146,7 @@ impl Catalog {
             source_id,
             source,
             walk: None,
+            artwork_read: 0,
             changed: false,
             memberships: HashMap::new(),
             playlist_entries: Vec::new(),

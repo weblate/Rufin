@@ -2399,6 +2399,12 @@ impl Observation<'_> {
         Ok(())
     }
 
+    /// Marks where an artwork pass reads the rows it binds next: `set_source_artwork` leaves
+    /// alone those a write outside the walk changes from here on.
+    pub fn read_artwork_rows(&mut self) {
+        self.artwork_read = self.catalog.writes();
+    }
+
     /// One Write: the pictures found in files (path, cover index, artist pictures) and the
     /// artwork of albums, tracks or artists.
     pub async fn set_source_artwork(
@@ -2412,7 +2418,7 @@ impl Observation<'_> {
                 .bind(self.source).bind(serde_json::to_string(images)?).execute(write.connection().await?).await?;
         }
         for (kind, rows) in bindings {
-            pictures(&mut write, self.source, kind, rows).await?;
+            pictures(&mut write, self.source, self.artwork_read, kind, rows).await?;
         }
         self.commit(write).await?;
         Ok(())
@@ -2423,12 +2429,14 @@ impl Observation<'_> {
 pub(crate) async fn pictures(
     write: &mut Write<'_>,
     source: SourceKey,
+    read: u64,
     kind: &str,
     rows: &[(String, Option<Vec<u8>>)],
 ) -> LibraryResult<()> {
     async fn entity<R: Owned>(
         write: &mut Write<'_>,
         source: SourceKey,
+        read: u64,
         tag: Option<TagKind>,
         rows: &[(String, Option<Vec<u8>>)],
     ) -> LibraryResult<()> {
@@ -2437,7 +2445,7 @@ pub(crate) async fn pictures(
             let Some(mut record) = find::<R>(write, source, tag, object).await? else {
                 continue;
             };
-            if write.newer(R::FAMILY, record.key()) {
+            if write.changed_after(read, R::FAMILY, record.key()) {
                 continue;
             }
             let picture = record.picture(artwork.as_deref(), true)?;
@@ -2462,7 +2470,7 @@ pub(crate) async fn pictures(
             let mut tracks = Vec::new();
             for (object, artwork) in rows {
                 if let Some(track) = find::<Track>(write, source, None, object).await?
-                    && !write.newer(Family::Track, track.key.raw())
+                    && !write.changed_after(read, Family::Track, track.key.raw())
                 {
                     tracks.push((track, artwork));
                 }
@@ -2486,10 +2494,10 @@ pub(crate) async fn pictures(
             }
             Ok(())
         }
-        Kind::Album => entity::<Album>(write, source, None, rows).await,
-        Kind::Artist => entity::<Artist>(write, source, None, rows).await,
-        Kind::Tag(tag) => entity::<Tag>(write, source, Some(tag), rows).await,
-        Kind::Folder => entity::<Folder>(write, source, None, rows).await,
+        Kind::Album => entity::<Album>(write, source, read, None, rows).await,
+        Kind::Artist => entity::<Artist>(write, source, read, None, rows).await,
+        Kind::Tag(tag) => entity::<Tag>(write, source, read, Some(tag), rows).await,
+        Kind::Folder => entity::<Folder>(write, source, read, None, rows).await,
         Kind::Playlist => Ok(()),
     }
 }
@@ -2548,6 +2556,44 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    /// An artwork pass reads the catalog as it is, so what another writer changed since the
+    /// walk began gets its pictures too, unless it changed after the pass read it.
+    #[tokio::test]
+    async fn an_artwork_pass_binds_what_was_written_during_its_walk() {
+        let directory = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(directory.path().join("library.sqlite"))
+            .await
+            .unwrap();
+        catalog
+            .reconcile_source(&SourceId::new("source"), "local", "Source")
+            .await
+            .unwrap();
+        let batch = |title: &str| CatalogBatch {
+            tracks: vec![track("t1", title)],
+            ..Default::default()
+        };
+        let mut walk = catalog.observe("source").await.unwrap();
+        walk.start_observation().await.unwrap();
+        let mut other = catalog.observe("source").await.unwrap();
+        other.apply_catalog(&batch("One"), true).await.unwrap();
+        walk.read_artwork_rows();
+        walk.set_source_artwork(&[], &[("track", &[("t1".into(), Some(b"new".to_vec()))])])
+            .await
+            .unwrap();
+        let picture = "SELECT native_artwork FROM track_details JOIN tracks USING(track_key) WHERE object_id='t1'";
+        assert_eq!(scalar::<Vec<u8>>(&catalog, picture).await, b"new");
+
+        walk.read_artwork_rows();
+        other
+            .set_source_artwork(&[], &[("track", &[("t1".into(), Some(b"newer".to_vec()))])])
+            .await
+            .unwrap();
+        walk.set_source_artwork(&[], &[("track", &[("t1".into(), Some(b"stale".to_vec()))])])
+            .await
+            .unwrap();
+        assert_eq!(scalar::<Vec<u8>>(&catalog, picture).await, b"newer");
     }
 
     /// The critical flow for the Catalog's writes: sync, change, reference batch, Home,
