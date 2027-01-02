@@ -366,6 +366,7 @@ impl<'a> ArtworkFiles<'a> {
             .source_artwork_albums(source_id, directories)
             .await?;
         for albums in albums.chunks(128) {
+            observation.read_artwork_rows();
             let tracks = catalog
                 .source_artwork_album_tracks(source_id, albums)
                 .await?;
@@ -428,6 +429,7 @@ impl<'a> ArtworkFiles<'a> {
             .source_artwork_artists(source_id, directories)
             .await?;
         for artists in artists.chunks(128) {
+            observation.read_artwork_rows();
             let (mut images, mut artist_art) = (Vec::new(), Vec::new());
             for (artist, name) in artists {
                 // Folder portraits in any folder above a track come before embedded pictures.

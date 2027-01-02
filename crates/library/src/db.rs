@@ -85,11 +85,12 @@ struct Store {
 }
 
 /// What a row is to an open walk: the walk listed it, or a write outside the walk changed it
-/// while the walk ran, so the walk leaves it alone.
+/// while the walk ran, so its listing leaves it alone. A live mark carries the write's number,
+/// by which an artwork pass tells what changed after it read the row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mark {
     Walk,
-    Live,
+    Live(u64),
 }
 
 /// The rows each open walk saw, by family and key.
@@ -97,6 +98,8 @@ pub(crate) enum Mark {
 struct Walks {
     open: HashMap<u64, (SourceKey, HashMap<(Family, i64), Mark>)>,
     last: u64,
+    /// How many Writes marked rows so far.
+    writes: u64,
     /// When this process last forgot each source's expired tracks.
     expired: HashMap<SourceKey, i64>,
 }
@@ -336,6 +339,11 @@ impl Catalog {
             .and_then(|(_, marks)| marks.get(&(family, key)).copied())
     }
 
+    /// The number of the last Write that marked rows.
+    pub(crate) fn writes(&self) -> u64 {
+        self.walks().writes
+    }
+
     /// Stops every open walk of a source, so none of them completes. A source whose
     /// configuration changed or that is forgotten starts over with its next walk.
     pub(crate) fn close_walks(&self, source: SourceKey) {
@@ -359,6 +367,8 @@ impl Catalog {
             return;
         }
         let mut walks = self.walks();
+        walks.writes += 1;
+        let write = walks.writes;
         for (open, (owner, marks)) in &mut walks.open {
             for (family, key, source) in &seen {
                 if source != owner {
@@ -367,7 +377,7 @@ impl Catalog {
                 if walk == Some(*open) {
                     marks.entry((*family, *key)).or_insert(Mark::Walk);
                 } else {
-                    marks.insert((*family, *key), Mark::Live);
+                    marks.insert((*family, *key), Mark::Live(write));
                 }
             }
         }

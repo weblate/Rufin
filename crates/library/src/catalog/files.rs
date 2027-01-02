@@ -8,6 +8,7 @@ use super::write::{Family, Scope};
 use super::*;
 use crate::{LocalFileKind, LocalFileState, LocalFileWrite, LocalLocatorWrite, TrackObservation};
 use sqlx::{QueryBuilder, Sqlite};
+use std::collections::BTreeSet;
 
 const FILE_COLUMNS: &str = "path,root,relative_path,kind,size_bytes,mtime_ns,device_id,inode,birth_ns,native_id,revision,access_uri,picture_index,artist_pictures,parse_version,state";
 
@@ -41,6 +42,9 @@ pub struct FileBatch {
     pub renames: Vec<(String, String)>,
     /// Unchanged files listed with a new device, inode or native id, or their first revision.
     pub identities: Vec<LocalFileWrite>,
+    /// The directories of the changed files, which owe their folder artwork until an artwork
+    /// pass reads it.
+    pub directories: BTreeSet<String>,
 }
 
 impl FileBatch {
@@ -181,6 +185,11 @@ impl super::Observation<'_> {
             });
             query.push(" ON CONFLICT(source_key,path) DO UPDATE SET root=excluded.root,relative_path=excluded.relative_path,kind=excluded.kind,size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,device_id=excluded.device_id,inode=excluded.inode,birth_ns=excluded.birth_ns,native_id=excluded.native_id,revision=excluded.revision,access_uri=excluded.access_uri,picture_index=excluded.picture_index,artist_pictures=excluded.artist_pictures,parse_version=excluded.parse_version,state=excluded.state");
             query.build().execute(write.connection().await?).await?;
+        }
+        if !batch.directories.is_empty() {
+            // A directory that changes again owes its artwork anew, under a later key.
+            sqlx::query("INSERT OR REPLACE INTO artwork_directories(source_key,path) SELECT ?1,value FROM json_each(?2)")
+                .bind(source).bind(serde_json::to_string(&batch.directories)?).execute(write.connection().await?).await?;
         }
         if !batch.identities.is_empty() {
             let rows = batch

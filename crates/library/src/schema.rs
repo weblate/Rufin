@@ -13,7 +13,7 @@ pub(crate) async fn pragma(
             .await?,
     )
 }
-pub const STORE_VERSION: i64 = 79;
+pub const STORE_VERSION: i64 = 80;
 
 /// Bits of the `flags` column of tracks, albums, artists, tags and folders, copied from the
 /// artwork binding and the details row so the Catalog load reads neither.
@@ -35,7 +35,7 @@ pub(crate) const LINK_GENRE: i64 = 2;
 pub(crate) const LINK_MOOD: i64 = 3;
 pub(crate) const LINK_FOLDER: i64 = 4;
 
-pub(crate) const STORE_SCHEMA: &str = r#"PRAGMA user_version = 79;
+pub(crate) const STORE_SCHEMA: &str = r#"PRAGMA user_version = 80;
 
 CREATE TABLE sources (
     source_key INTEGER PRIMARY KEY,
@@ -280,6 +280,15 @@ CREATE TABLE file_inputs (
     PRIMARY KEY (file_key, position)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX file_inputs_path_idx ON file_inputs(path);
+
+-- The directories whose files changed since an artwork pass read their folder artwork. Keys are
+-- never reused, so one that changes during a pass still owes its artwork after it.
+CREATE TABLE artwork_directories (
+    directory_key INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_key INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    path TEXT NOT NULL CHECK (path <> ''),
+    UNIQUE (source_key, path)
+) STRICT;
 
 -- The user's own favorite and rating. They override the source's values until a delivery the
 -- source accepted drops them.

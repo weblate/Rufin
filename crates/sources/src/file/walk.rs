@@ -171,7 +171,6 @@ pub(crate) async fn walk<F: FileSource>(
     observation: &mut library::Observation<'_>,
     configured: &[String],
     scope: WalkScope<'_>,
-    artwork: &ArtworkState,
     progress: &(dyn Fn(SourceProgress) + Send + Sync),
     cancelled: &(dyn Fn() -> bool + Send + Sync),
 ) -> SourceResult<()> {
@@ -204,7 +203,6 @@ pub(crate) async fn walk<F: FileSource>(
         staged: Vec::new(),
         batch: FileBatch::default(),
         forced: BTreeSet::new(),
-        directories: BTreeSet::new(),
         fresh: HashMap::new(),
         gone: HashMap::new(),
         lyrics: BTreeSet::new(),
@@ -224,16 +222,13 @@ pub(crate) async fn walk<F: FileSource>(
         Ok(()) => walker.finish().await,
         failed => failed,
     };
-    let (directories, resync, failure) = (walker.directories, walker.resync, walker.failure);
+    let (resync, failure) = (walker.resync, walker.failure);
     // What was written gets its folder artwork whether or not the walk listed everything; a
-    // cancelled walk leaves its directories to the next pass.
+    // cancelled walk leaves it to the next pass.
     if matches!(walked, Err(SourceError::Cancelled)) {
-        artwork.defer(directories);
         return walked;
     }
-    let pass = artwork
-        .pass(files.artwork(), observation, directories, resync, cancelled)
-        .await;
+    let pass = read_artwork(files.artwork(), observation, resync, cancelled).await;
     walked?;
     pass?;
     // A root or directory the walk could not list keeps its rows, and the walk fails, so it
@@ -288,7 +283,6 @@ struct Walker<'w, 'o, F: FileSource> {
     batch: FileBatch,
     /// Paths that are read again even when their facts are unchanged.
     forced: BTreeSet<String>,
-    directories: BTreeSet<String>,
     fresh: HashMap<Identity, String>,
     gone: HashMap<Identity, String>,
     /// Directories a changed lyrics sidecar of a live change stages again.
@@ -493,7 +487,7 @@ impl<F: FileSource> Walker<'_, '_, F> {
             return false;
         }
         let file = row.file;
-        self.directories.extend(parent_directory(&file.path));
+        self.batch.directories.extend(parent_directory(&file.path));
         if let Some(id) = identity(&file) {
             if let Some(new) = self.fresh.remove(&id) {
                 self.batch.renames.push((file.path.clone(), new));
@@ -580,7 +574,7 @@ impl<F: FileSource> Walker<'_, '_, F> {
             });
         } else {
             row.state = LocalFileState::Accepted;
-            self.directories.extend(parent_directory(&row.path));
+            self.batch.directories.extend(parent_directory(&row.path));
             self.batch.files.push(row);
         }
     }
@@ -1165,7 +1159,9 @@ impl<F: FileSource> Walker<'_, '_, F> {
     /// file read again writes nothing.
     fn push_read(&mut self, staged: Staged) {
         if staged.stored.as_ref() != Some(&staged.row) {
-            self.directories.extend(parent_directory(&staged.row.path));
+            self.batch
+                .directories
+                .extend(parent_directory(&staged.row.path));
             self.batch.files.push(staged.row);
         }
     }
@@ -1187,7 +1183,7 @@ impl<F: FileSource> Walker<'_, '_, F> {
                 if row.file.state != LocalFileState::Unreadable {
                     let mut file = row.file;
                     file.state = LocalFileState::Unreadable;
-                    self.directories.extend(parent_directory(&file.path));
+                    self.batch.directories.extend(parent_directory(&file.path));
                     self.batch.hidden.push(file.path.clone());
                     self.batch.files.push(file);
                 }
@@ -1258,37 +1254,31 @@ impl<F: FileSource> Walker<'_, '_, F> {
     }
 }
 
-/// The directories a cancelled walk or a tag save left without their folder artwork, for the
-/// next pass.
-#[derive(Default)]
-pub(crate) struct ArtworkState(Mutex<BTreeSet<String>>);
-
-impl ArtworkState {
-    pub(crate) fn defer(&self, mut directories: BTreeSet<String>) {
-        self.0.lock().append(&mut directories);
-    }
-
-    /// The folder-artwork pass for the directories a walk changed and those still owed. A
-    /// resync reads every album's artwork again.
-    async fn pass(
-        &self,
-        files: crate::file::artwork::ArtworkFiles<'_>,
-        observation: &mut library::Observation<'_>,
-        mut directories: BTreeSet<String>,
-        resync: bool,
-        cancelled: &(dyn Fn() -> bool + Send + Sync),
-    ) -> SourceResult<()> {
-        directories.append(&mut self.0.lock());
-        if !resync && directories.is_empty() {
+/// The folder-artwork pass: reads the artwork of the directories that owe it until none does,
+/// and a resync's first round every album's. A pass that stops leaves them to the next one.
+async fn read_artwork(
+    files: crate::file::artwork::ArtworkFiles<'_>,
+    observation: &mut library::Observation<'_>,
+    mut resync: bool,
+    cancelled: &(dyn Fn() -> bool + Send + Sync),
+) -> SourceResult<()> {
+    loop {
+        let owed = observation.artwork_directories().await?;
+        if !resync && owed.is_empty() {
             return Ok(());
         }
-        let scope = (!resync).then(|| directories.iter().cloned().collect::<Vec<_>>());
-        let read = files
-            .acquire(observation, scope.as_deref(), cancelled)
-            .await;
-        if matches!(read, Err(SourceError::Cancelled)) {
-            self.defer(directories);
+        let last = owed.last().map(|(key, _)| *key);
+        let directories = owed.into_iter().map(|(_, path)| path).collect::<Vec<_>>();
+        files
+            .acquire(
+                observation,
+                (!resync).then_some(directories.as_slice()),
+                cancelled,
+            )
+            .await?;
+        resync = false;
+        if let Some(last) = last {
+            observation.settle_artwork_directories(last).await?;
         }
-        read
     }
 }

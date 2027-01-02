@@ -1059,8 +1059,11 @@ impl Source {
 
     /// As [`Self::reach`], for a request that can end well without the server answering.
     async fn attempt<T>(&self, request: impl Future<Output = SourceResult<T>>) -> SourceResult<T> {
-        // Offline says nothing about the server: it is neither tried nor marked.
-        crate::offline::check()?;
+        // Offline says nothing about the server: it is neither tried nor marked. This device's
+        // own files are still read.
+        if !self.is_local() {
+            crate::offline::check()?;
+        }
         let mut passed = true;
         self.unreachable.send_if_modified(|unreachable| {
             if let Some(since) = unreachable {

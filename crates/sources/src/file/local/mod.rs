@@ -117,7 +117,6 @@ pub struct LocalSource {
     roots: Vec<PathBuf>,
     excluded_folders: Vec<PathBuf>,
     pub(crate) documents: Vec<crate::file::remote::FileSource>,
-    pub(crate) artwork: walk::ArtworkState,
     links: Arc<Links>,
     pub(crate) walked: walk::Walked,
     unwatched: tokio::sync::watch::Sender<BTreeSet<PathBuf>>,
@@ -264,7 +263,6 @@ impl LocalSource {
                 config.document_roots,
                 &config.excluded_folders,
             ),
-            artwork: walk::ArtworkState::default(),
             links: Arc::default(),
             walked: walk::Walked::default(),
             unwatched: Default::default(),
@@ -277,7 +275,6 @@ impl LocalSource {
             roots,
             excluded_folders: Vec::new(),
             documents: Vec::new(),
-            artwork: walk::ArtworkState::default(),
             links: Arc::default(),
             walked: walk::Walked::default(),
             unwatched: Default::default(),
@@ -456,7 +453,6 @@ impl LocalSource {
                 Some(paths) => WalkScope::Paths { paths, renames },
                 None => scope,
             },
-            &self.artwork,
             progress,
             cancelled,
         )
@@ -485,7 +481,6 @@ impl LocalSource {
                     Some(paths) => WalkScope::Paths { paths, renames },
                     None => scope,
                 },
-                &self.artwork,
                 progress,
                 cancelled,
             )
@@ -608,7 +603,6 @@ impl LocalSource {
                     paths: &paths,
                     renames: &[],
                 },
-                &self.artwork,
                 &|_| {},
                 cancelled,
             )

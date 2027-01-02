@@ -1077,8 +1077,15 @@ impl<'a> Write<'a> {
 
     /// Whether a write outside this Write's walk changed the row while the walk ran.
     pub(crate) fn newer(&self, family: Family, key: i64) -> bool {
-        self.walk
-            .is_some_and(|walk| self.catalog.mark(walk, family, key) == Some(Mark::Live))
+        self.changed_after(0, family, key)
+    }
+
+    /// Whether a write outside this Write's walk changed the row after the Write numbered
+    /// `read`.
+    pub(crate) fn changed_after(&self, read: u64, family: Family, key: i64) -> bool {
+        self.walk.is_some_and(|walk| {
+            matches!(self.catalog.mark(walk, family, key), Some(Mark::Live(write)) if write > read)
+        })
     }
 
     /// Whether this Write or its walk saw the row.

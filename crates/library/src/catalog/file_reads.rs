@@ -149,6 +149,28 @@ impl Catalog {
 }
 
 impl super::Observation<'_> {
+    /// The directories that owe their folder artwork, with the key each owes it under.
+    pub async fn artwork_directories(&self) -> LibraryResult<Vec<(i64, String)>> {
+        let mut connection = self.catalog.acquire_reader().await?;
+        Ok(sqlx::query_as(
+            "SELECT directory_key,path FROM artwork_directories WHERE source_key=?1 ORDER BY directory_key",
+        )
+        .bind(self.source)
+        .fetch_all(&mut *connection)
+        .await?)
+    }
+
+    /// An artwork pass read every directory that owed its artwork under a key up to `last`.
+    pub async fn settle_artwork_directories(&mut self, last: i64) -> LibraryResult<()> {
+        let mut write = self.write().await?;
+        sqlx::query("DELETE FROM artwork_directories WHERE source_key=?1 AND directory_key<=?2")
+            .bind(self.source)
+            .bind(last)
+            .execute(write.connection().await?)
+            .await?;
+        self.commit(write).await
+    }
+
     /// Clears the artist pictures media files read without their own picture. A refresh
     /// where none are left writes nothing.
     pub async fn clear_partial_file_image_observations(&mut self) -> LibraryResult<()> {
