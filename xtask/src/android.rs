@@ -520,14 +520,7 @@ impl Toolchain {
             .join(format!("{}24-clang", target.compiler));
         let mut cargo = Command::new("cargo");
         cargo
-            .args([
-                subcommand,
-                "--locked",
-                "--target",
-                target.rust,
-                "--jobs",
-                "4",
-            ])
+            .args([subcommand, "--locked", "--target", target.rust])
             .env("CARGO_TARGET_DIR", self.android.join("build/rust"))
             .env(
                 format!("CARGO_TARGET_{}_LINKER", suffix.to_uppercase()),
@@ -636,7 +629,7 @@ fn native(root: &Path, variant: &str, distribution: &str, abis: &str) -> Result<
             Command::new("cmake")
                 .arg("--build")
                 .arg(&native)
-                .args(["--parallel", "4"]),
+                .arg("--parallel"),
         )?;
         let mut cargo = toolchain.cargo(target, "build");
         cargo.args(["-p", "rufin-android", "--lib", "--profile", profile]);
